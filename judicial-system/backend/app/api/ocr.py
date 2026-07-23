@@ -4,6 +4,7 @@ from sqlmodel import Session
 from pathlib import Path
 import re
 import uuid
+import gc
 
 from app.core.database import get_session
 from app.core.config import settings
@@ -11,6 +12,9 @@ from app.api.deps import get_current_user
 from app.models.user import User
 
 router = APIRouter(prefix="/api/ocr", tags=["OCR识别"])
+
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".pdf"}
+MAX_FILE_SIZE = settings.MAX_FILE_SIZE_MB * 1024 * 1024
 
 
 def extract_fields(ocr_results: list) -> dict:
@@ -25,7 +29,6 @@ def extract_fields(ocr_results: list) -> dict:
     if id_card_match:
         id_card = id_card_match.group(1).upper()
         fields["id_card"] = id_card
-        # 从身份证推算性别和出生日期
         if len(id_card) == 18:
             fields["gender"] = "男" if int(id_card[16]) % 2 == 1 else "女"
             try:
@@ -34,7 +37,7 @@ def extract_fields(ocr_results: list) -> dict:
             except ValueError:
                 pass
 
-    # 提取姓名（常见模式：姓名：xxx 或 姓名 xxx）
+    # 提取姓名
     name_match = re.search(r'姓\s*名[：:\s]*([\u4e00-\u9fa5]{2,4})', full_text)
     if name_match:
         fields["name"] = name_match.group(1)
@@ -61,7 +64,7 @@ def extract_fields(ocr_results: list) -> dict:
     if sentence_match:
         fields["original_sentence"] = sentence_match.group(1)
 
-    # 提取日期（释放日期等常见格式）
+    # 提取日期
     date_matches = re.findall(r'(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日', full_text)
     if date_matches:
         dates = [f"{y}-{int(m):02d}-{int(d):02d}" for y, m, d in date_matches]
@@ -75,12 +78,19 @@ async def ocr_scan(
     file: UploadFile = FastAPIFile(...),
     current_user: User = Depends(get_current_user),
 ):
-    """上传文件并进行OCR识别，返回提取的结构化字段
-    支持格式：JPG/PNG/BMP/TIFF 图片 + PDF（自动转图片后逐页识别）
-    """
+    """上传文件并进行OCR识别"""
     # 读取文件
     content = await file.read()
+
+    # 文件大小检查
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=400, detail=f"文件超过{settings.MAX_FILE_SIZE_MB}MB限制")
+
+    # 文件类型检查
     ext = Path(file.filename).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"不支持的文件类型: {ext}")
+
     tmp_path = Path(settings.UPLOAD_DIR) / f"tmp_{uuid.uuid4().hex}{ext}"
     tmp_path.write_bytes(content)
 
@@ -88,18 +98,28 @@ async def ocr_scan(
         from rapidocr_onnxruntime import RapidOCR
         engine = RapidOCR()
 
-        all_results = []  # 汇总所有页面的识别结果
+        all_results = []
 
         if ext == ".pdf":
-            # PDF → 逐页转图片 → 逐页 OCR
             import fitz  # PyMuPDF
             doc = fitz.open(str(tmp_path))
-            for page_idx in range(len(doc)):
+
+            # 页数限制
+            total_pages = len(doc)
+            if total_pages > settings.OCR_MAX_PAGES:
+                doc.close()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"PDF共{total_pages}页，超过{settings.OCR_MAX_PAGES}页限制，请拆分后上传",
+                )
+
+            scale = settings.OCR_SCALE
+            for page_idx in range(total_pages):
                 page = doc[page_idx]
-                # 渲染为高清图片（2倍缩放，提高识别精度）
-                pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
+                pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
                 img_path = Path(settings.UPLOAD_DIR) / f"tmp_page_{uuid.uuid4().hex}.png"
                 img_path.write_bytes(pix.tobytes("png"))
+                del pix  # 立即释放图片内存
                 try:
                     result, _ = engine(str(img_path))
                     if result:
@@ -107,22 +127,23 @@ async def ocr_scan(
                 finally:
                     img_path.unlink(missing_ok=True)
             doc.close()
+            gc.collect()  # 强制回收PDF相关内存
         else:
-            # 图片直接识别
             result, _ = engine(str(tmp_path))
             if result:
                 all_results = result
 
-        # 提取结构化字段
         fields = extract_fields(all_results)
 
         return {
             "success": True,
-            "pages": len(all_results) if ext == ".pdf" else 1,
+            "pages": total_pages if ext == ".pdf" else 1,
             "raw_text": [item[1] for item in all_results] if all_results else [],
             "fields": fields,
             "confidence": sum(item[2] for item in all_results) / len(all_results) if all_results else 0,
         }
+    except HTTPException:
+        raise
     except ImportError:
         return {
             "success": False,
@@ -130,10 +151,10 @@ async def ocr_scan(
             "raw_text": [],
             "fields": {},
         }
-    except Exception as e:
+    except Exception:
         return {
             "success": False,
-            "error": str(e),
+            "error": "OCR识别失败，请检查文件是否损坏",
             "raw_text": [],
             "fields": {},
         }

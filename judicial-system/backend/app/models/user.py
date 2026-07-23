@@ -13,4 +13,5 @@ class User(SQLModel, table=True):
     real_name: str = Field(max_length=20)  # 真实姓名
     role: str = Field(default="clerk", max_length=20)  # clerk / deputy / director
     is_active: bool = Field(default=True)
+    force_change_password: bool = Field(default=False)  # 首次登录强制改密码
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

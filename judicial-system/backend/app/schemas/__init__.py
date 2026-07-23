@@ -13,6 +13,7 @@ class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    force_change_password: bool = False  # 首次登录需改密码
 
 class RefreshRequest(BaseModel):
     refresh_token: str
@@ -23,6 +24,11 @@ class UserResponse(BaseModel):
     real_name: str
     role: str
     is_active: bool
+    force_change_password: bool = False
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=6, max_length=128)
 
 
 # ========== 人员 ==========

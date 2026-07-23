@@ -22,6 +22,13 @@ from app.models.user import User
 router = APIRouter(prefix="/api/persons", tags=["人员管理"])
 
 
+def desensitize_id_card(id_card: str) -> str:
+    """身份证号脱敏：前6后4可见，中间用*代替"""
+    if not id_card or len(id_card) < 10:
+        return id_card
+    return id_card[:6] + "*" * (len(id_card) - 10) + id_card[-4:]
+
+
 @router.get("", response_model=PaginatedResponse)
 def list_persons(
     page: int = Query(1, ge=1),
@@ -72,8 +79,15 @@ def list_persons(
     query = query.offset(offset).limit(page_size)
     persons = session.exec(query).all()
 
+    # 脱敏身份证号
+    items = []
+    for p in persons:
+        d = p.model_dump()
+        d["id_card"] = desensitize_id_card(d["id_card"])
+        items.append(d)
+
     return PaginatedResponse(
-        items=[p.model_dump() for p in persons],
+        items=items,
         total=total,
         page=page,
         page_size=page_size,
