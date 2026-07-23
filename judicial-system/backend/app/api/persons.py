@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/persons", tags=["人员管理"])
 
 
 def desensitize_id_card(id_card: str) -> str:
-    """身份证号脱敏:前6后4可见,中间用*代替"""
+    """身份证号脱敏：前6后4可见，中间用*代替"""
     if not id_card or len(id_card) < 10:
         return id_card
     return id_card[:6] + "*" * (len(id_card) - 10) + id_card[-4:]
@@ -40,6 +40,7 @@ def list_persons(
     crime_contains: Optional[str] = None,
     min_age: Optional[int] = None,
     max_age: Optional[int] = None,
+    reveal: bool = Query(False, description="是否显示完整身份证号"),
     sort_by: str = Query("updated_at", pattern="^(name|id_card|status|risk_level|edu_end_date|created_at|updated_at)$"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     session: Session = Depends(get_session),
@@ -67,7 +68,7 @@ def list_persons(
         query = query.where(Person.responsible_person == responsible_person)
     if crime_contains:
         query = query.where(Person.original_crime.contains(crime_contains))
-    # 年龄筛选（基于出生日期计算）
+    # 年龄筛选(基于出生日期计算)
     if min_age is not None:
         max_birth = date.today().replace(year=date.today().year - min_age)
         query = query.where(Person.birth_date != None, Person.birth_date <= max_birth)
@@ -91,11 +92,12 @@ def list_persons(
     query = query.offset(offset).limit(page_size)
     persons = session.exec(query).all()
 
-    # 脱敏身份证号
+    # 身份证号处理（reveal=true 时显示完整）
     items = []
     for p in persons:
         d = p.model_dump()
-        d["id_card"] = desensitize_id_card(d["id_card"])
+        if not reveal:
+            d["id_card"] = desensitize_id_card(d["id_card"])
         items.append(d)
 
     return PaginatedResponse(
@@ -132,7 +134,7 @@ def stats_summary(
         )
         risk_map[key] = session.exec(q).one()
 
-    # 即将到期：帮教截止日期在未来90天内且状态为“在帮”
+    # 即将到期:帮教截止日期在未来90天内且状态为"在帮"
     today = date.today()
     deadline = today + timedelta(days=90)
     expiring_q = select(func.count()).select_from(
@@ -210,7 +212,7 @@ def quarterly_report(
 
     base = select(Person).where(Person.is_deleted == False)
 
-    # 季度初在册人数（季度前创建且未删除）
+    # 季度初在册人数(季度前创建且未删除)
     existing = session.exec(
         select(func.count()).select_from(
             base.where(Person.created_at < datetime(q_start.year, q_start.month, 1)).subquery()
@@ -265,7 +267,7 @@ def quarterly_report(
         )
     ).one()
 
-    # 走访完成率（在帮人员中，本季度有走访记录的比例）
+    # 走访完成率(在帮人员中,本季度有走访记录的比例)
     visited_persons = session.exec(
         select(func.count()).select_from(
             select(Visit.person_id).where(

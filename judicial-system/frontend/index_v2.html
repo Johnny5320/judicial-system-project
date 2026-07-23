@@ -297,7 +297,15 @@
             <el-table :data="persons.items" stripe border style="width:100%" @row-click="openDrawer" v-loading="tableLoading" highlight-current-row>
               <el-table-column type="index" label="#" width="50" align="center"></el-table-column>
               <el-table-column prop="name" label="姓名" width="90" fixed></el-table-column>
-              <el-table-column prop="id_card" label="身份证号" width="180"></el-table-column>
+              <el-table-column label="身份证号" width="190">
+                <template #header>
+                  身份证号
+                  <el-button text size="small" @click="revealId=!revealId;fetchPersons()" :style="{marginLeft:'4px'}">
+                    {{ revealId ? '🙈' : '👁️' }}
+                  </el-button>
+                </template>
+                <template #default="{row}">{{ row.id_card }}</template>
+              </el-table-column>
               <el-table-column prop="gender" label="性别" width="60" align="center"></el-table-column>
               <el-table-column label="年龄" width="60" align="center">
                 <template #default="{row}">{{ calcAge(row.birth_date) }}</template>
@@ -737,6 +745,7 @@ createApp({
     const filterMinAge=ref(null);
     const filterMaxAge=ref(null);
     const showAdvancedFilter=ref(false);
+    const revealId=ref(false);
     function clearAdvancedFilter(){filterCrime.value='';filterResponsible.value='';filterMinAge.value=null;filterMaxAge.value=null;fetchPersons();}
     const currentPage=ref(1);
     const tableLoading=ref(false);
@@ -906,6 +915,7 @@ createApp({
       if(filterResponsible.value)params.set('responsible_person',filterResponsible.value);
       if(filterMinAge.value)params.set('min_age',filterMinAge.value);
       if(filterMaxAge.value)params.set('max_age',filterMaxAge.value);
+      if(revealId.value)params.set('reveal','true');
       persons.value=await api(`/api/persons?${params}`);
       tableLoading.value=false;
       if(searchText.value||filterStatus.value||filterRisk.value){
@@ -1064,7 +1074,7 @@ createApp({
       token,currentUser,loginLoading,loginForm,loginRules,roleMap,rememberMe,
       menuItems,currentView,currentMenuLabel,onMenuChange,
       statsData,riskBarWidth,riskPct,reminders,fetchReminders,fetchExpiringList,
-      persons,searchText,filterStatus,filterRisk,filterCrime,filterResponsible,filterMinAge,filterMaxAge,showAdvancedFilter,clearAdvancedFilter,currentPage,tableLoading,
+      persons,searchText,filterStatus,filterRisk,filterCrime,filterResponsible,filterMinAge,filterMaxAge,showAdvancedFilter,clearAdvancedFilter,revealId,currentPage,tableLoading,
       drawerVisible,drawerPerson,drawerTab,visitList,editLogs,onDrawerTabChange,openDrawer,
       showVisitDialog,editVisitId,visitLoading,visitForm,resetVisitForm,editVisit,submitVisit,deleteVisit,
       showOcrDialog,ocrFile,ocrLoading,ocrResult,ocrFields,handleOcrFile,doOcrScan,ocrConfirmInsert,
