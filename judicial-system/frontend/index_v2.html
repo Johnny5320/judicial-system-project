@@ -193,6 +193,33 @@
 
             <!-- 风险分布 -->
             <div style="background:#fff;border-radius:8px;padding:16px;margin-bottom:20px">
+            <!-- 待办事项 -->
+            <div style="background:#fff;border-radius:8px;padding:16px;margin-bottom:20px">
+              <div style="font-size:14px;color:#333;margin-bottom:12px;font-weight:bold">📋 待办事项</div>
+              <div style="display:flex;gap:16px;flex-wrap:wrap">
+                <div v-if="reminders.expiring_7d>0" style="padding:10px 16px;background:#fff1f0;border-radius:6px;cursor:pointer;min-width:160px" @click="currentView='ledger';fetchExpiringList('7d')">
+                  <div style="font-size:20px;font-weight:bold;color:#ff4d4f">{{ reminders.expiring_7d }}</div>
+                  <div style="font-size:12px;color:#999">7天内到期</div>
+                </div>
+                <div v-if="reminders.expiring_30d>0" style="padding:10px 16px;background:#fff7e6;border-radius:6px;cursor:pointer;min-width:160px" @click="currentView='ledger';fetchExpiringList('30d')">
+                  <div style="font-size:20px;font-weight:bold;color:#faad14">{{ reminders.expiring_30d }}</div>
+                  <div style="font-size:12px;color:#999">30天内到期</div>
+                </div>
+                <div v-if="reminders.overdue_expired>0" style="padding:10px 16px;background:#fff1f0;border-radius:6px;cursor:pointer;min-width:160px" @click="currentView='ledger';fetchExpiringList('overdue')">
+                  <div style="font-size:20px;font-weight:bold;color:#ff4d4f">{{ reminders.overdue_expired }}</div>
+                  <div style="font-size:12px;color:#999">已超期未处理</div>
+                </div>
+                <div v-if="reminders.visit_overdue>0" style="padding:10px 16px;background:#fff7e6;border-radius:6px;cursor:pointer;min-width:160px" @click="currentView='visits'">
+                  <div style="font-size:20px;font-weight:bold;color:#faad14">{{ reminders.visit_overdue }}</div>
+                  <div style="font-size:12px;color:#999">超期未走访</div>
+                </div>
+                <div style="padding:10px 16px;background:#f0f5ff;border-radius:6px;min-width:160px">
+                  <div style="font-size:20px;font-weight:bold;color:#409eff">{{ reminders.quarter_deadline_days }}</div>
+                  <div style="font-size:12px;color:#999">距季度归档截止（{{ reminders.quarter_deadline_date }}）</div>
+                </div>
+              </div>
+            </div>
+
               <div style="font-size:14px;color:#333;margin-bottom:8px">风险等级分布</div>
               <div class="risk-bar">
                 <div class="seg" :style="{width: riskBarWidth('高'), background:'#ff4d4f'}"></div>
@@ -214,7 +241,7 @@
                 <div><span style="font-size:24px;font-weight:bold;color:#52c41a">{{ visitStats['上门'] || 0 }}</span><span style="color:#999;margin-left:4px">上门</span></div>
                 <div><span style="font-size:24px;font-weight:bold;color:#1890ff">{{ visitStats['电话'] || 0 }}</span><span style="color:#999;margin-left:4px">电话</span></div>
                 <div><span style="font-size:24px;font-weight:bold;color:#faad14">{{ visitStats['视频'] || 0 }}</span><span style="color:#999;margin-left:4px">视频</span></div>
-                <div><span style="font-size:24px;font-weight:bold;color:#ff4d4f">{{ visitStats['有异常'] || 0 }}</span><span style="color:#999;margin-left:4px">异常</span></div>
+                <div style="cursor:pointer" @click="currentView='visits';onMenuChange('visits')"><span style="font-size:24px;font-weight:bold;color:#ff4d4f">{{ visitStats['有异常'] || 0 }}</span><span style="color:#999;margin-left:4px">异常 →</span></div>
               </div>
             </div>
 
@@ -624,6 +651,20 @@ createApp({
     // ===== 统计 =====
     const statsData=reactive({total:0,'在管':0,'已解管':0,'脱管':0,risk_high:0,risk_mid:0,risk_low:0,expiring_soon:0});
 
+    // ===== 提醒 =====
+    const reminders=reactive({expiring_30d:0,expiring_7d:0,overdue_expired:0,visit_overdue:0,quarter_deadline_days:0,quarter_deadline_date:'',expiring_list:[],visit_overdue_list:[]});
+    async function fetchReminders(){
+      try{
+        const data=await api('/api/reminders');
+        Object.assign(reminders,data);
+      }catch(e){console.warn('提醒加载失败:',e.message);}
+    }
+    function fetchExpiringList(type){
+      if(type==='7d'){filterStatus='在帮';filterRisk='';currentPage.value=1;fetchPersons();}
+      else if(type==='30d'){filterStatus='在帮';filterRisk='';currentPage.value=1;fetchPersons();}
+      else if(type==='overdue'){filterStatus='在帮';filterRisk='';currentPage.value=1;fetchPersons();}
+    }
+
     // ===== 人员列表 =====
     const persons=ref({items:[],total:0,page:1,page_size:20,pages:0});
     const searchText=ref('');
@@ -845,6 +886,7 @@ createApp({
         token.value=data.access_token;refreshToken.value=data.refresh_token;
         localStorage.setItem('token',data.access_token);localStorage.setItem('refresh_token',data.refresh_token);
         await fetchUser();await fetchPersons();await fetchStats();await fetchVisitStats();
+        await fetchReminders();
         if(data.force_change_password){forceChangePwd.value=true;showChangePwdDialog.value=true;ElMessage.warning('首次登录请修改默认密码');}
         else{ElMessage.success('登录成功');}
       }finally{loginLoading.value=false;}
@@ -919,12 +961,12 @@ createApp({
     async function deleteFile(fileId){try{await api(`/api/files/${fileId}`,{method:'DELETE'});ElMessage.success('已删除');fetchAllFiles();}catch{ElMessage.error('删除失败');}}
 
     // ===== 初始化 =====
-    onMounted(async()=>{if(token.value){await fetchUser();await fetchPersons();await fetchStats();await fetchVisitStats();}});
+    onMounted(async()=>{if(token.value){await fetchUser();await fetchPersons();await fetchStats();await fetchVisitStats();await fetchReminders();}});
 
     return{
       token,currentUser,loginLoading,loginForm,loginRules,roleMap,rememberMe,
       menuItems,currentView,currentMenuLabel,onMenuChange,
-      statsData,riskBarWidth,riskPct,
+      statsData,riskBarWidth,riskPct,reminders,fetchReminders,fetchExpiringList,
       persons,searchText,filterStatus,filterRisk,currentPage,tableLoading,
       drawerVisible,drawerPerson,drawerTab,visitList,editLogs,onDrawerTabChange,openDrawer,
       showVisitDialog,editVisitId,visitLoading,visitForm,resetVisitForm,editVisit,submitVisit,deleteVisit,
