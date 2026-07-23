@@ -59,6 +59,7 @@ class PersonCreate(BaseModel):
     has_drug_history: Optional[bool] = False
     is_recidivist: Optional[bool] = False
     risk_level: Optional[str] = "低"
+    visit_interval_days: Optional[int] = None  # 不填时根据风险等级自动设置
     family_name2: Optional[str] = None
     family_phone2: Optional[str] = None
     has_subsidy: Optional[bool] = False
@@ -72,6 +73,7 @@ class PersonUpdate(BaseModel):
     """修改人员 — 所有字段可选"""
     name: Optional[str] = None
     id_card: Optional[str] = None
+    visit_interval_days: Optional[int] = None
     gender: Optional[str] = None
     birth_date: Optional[date] = None
     household_addr: Optional[str] = None
@@ -122,6 +124,7 @@ class PersonResponse(BaseModel):
     responsible_person: Optional[str] = None
     status: str
     risk_level: str
+    visit_interval_days: int = 90
     family_name: Optional[str] = None
     family_phone: Optional[str] = None
     marital_status: Optional[str] = None
@@ -226,3 +229,37 @@ class ImportResult(BaseModel):
     imported: int
     skipped: int
     errors: List[ImportErrorDetail]
+
+
+# ========== 提醒系统 ==========
+class ExpiringPerson(BaseModel):
+    """即将到期人员"""
+    id: int
+    name: str
+    risk_level: str
+    edu_end_date: date
+    days_remaining: int  # 剩余天数（负数=已超期）
+    level: str  # "30天" / "7天" / "已超期"
+
+
+class OverdueVisitPerson(BaseModel):
+    """超期未走访人员"""
+    id: int
+    name: str
+    risk_level: str
+    last_visit_date: Optional[date] = None
+    days_since_visit: int  # 距上次走访天数
+    visit_interval_days: int  # 应走访间隔
+    overdue_days: int  # 超期天数
+
+
+class RemindersSummary(BaseModel):
+    """提醒汇总"""
+    expiring_30d: int  # 30天内到期
+    expiring_7d: int   # 7天内到期
+    overdue_expired: int  # 已超期未处理
+    visit_overdue: int  # 超期未走访
+    quarter_deadline_days: int  # 距本季度归档截止天数
+    quarter_deadline_date: str  # 归档截止日期
+    expiring_list: List[ExpiringPerson]  # 即将到期人员详情
+    visit_overdue_list: List[OverdueVisitPerson]  # 超期未走访详情

@@ -37,6 +37,7 @@ class Person(SQLModel, table=True):
     has_drug_history: Optional[bool] = Field(default=False)              # 有无吸毒史
     is_recidivist: Optional[bool] = Field(default=False)                 # 是否累犯
     risk_level: str = Field(default="低", max_length=4, index=True)     # 风险等级：高/中/低
+    visit_interval_days: int = Field(default=90)  # 走访间隔天数（默认每季度）
     family_name2: Optional[str] = Field(default=None, max_length=20)    # 家属姓名2
     family_phone2: Optional[str] = Field(default=None, max_length=20)   # 家属电话2
     has_subsidy: Optional[bool] = Field(default=False)                   # 有无低保/救助

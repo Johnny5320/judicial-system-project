@@ -571,6 +571,12 @@ def create_person(
             except ValueError:
                 pass
 
+    # 根据风险等级设置默认走访间隔（仅当用户未显式设置时）
+    risk_interval_map = {"高": 30, "中": 90, "低": 180}
+    if data.visit_interval_days is None or data.visit_interval_days == 90:  # 90是schema默认值
+        risk = person_data.get("risk_level", "低")
+        person_data["visit_interval_days"] = risk_interval_map.get(risk, 90)
+
     person = Person(**person_data)
     session.add(person)
     session.commit()
