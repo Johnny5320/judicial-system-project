@@ -13,13 +13,20 @@ from app.models.person import Person
 from app.models.edit_log import EditLog
 from app.schemas import (
     PersonCreate, PersonUpdate, PersonResponse,
-    EditLogResponse, StatsSummary,
+    EditLogResponse, StatsSummary, ResponsibleDistribution,
     PaginatedResponse, ApiResponse, ImportResult, ImportErrorDetail,
 )
 from app.api.deps import get_current_user
 from app.models.user import User
 
 router = APIRouter(prefix="/api/persons", tags=["人员管理"])
+
+
+def desensitize_id_card(id_card: str) -> str:
+    """身份证号脱敏：前6后4可见，中间用*代替"""
+    if not id_card or len(id_card) < 10:
+        return id_card
+    return id_card[:6] + "*" * (len(id_card) - 10) + id_card[-4:]
 
 
 @router.get("", response_model=PaginatedResponse)
@@ -30,15 +37,19 @@ def list_persons(
     status: Optional[str] = None,
     risk_level: Optional[str] = None,
     responsible_person: Optional[str] = None,
+    crime_contains: Optional[str] = None,
+    min_age: Optional[int] = None,
+    max_age: Optional[int] = None,
+    reveal: bool = Query(False, description="是否显示完整身份证号"),
     sort_by: str = Query("updated_at", pattern="^(name|id_card|status|risk_level|edu_end_date|created_at|updated_at)$"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """人员列表 — 分页、筛选、排序"""
+    """人员列表 - 分页、筛选、排序"""
     query = select(Person).where(Person.is_deleted == False)
 
-    # 搜索：姓名、身份证号、电话模糊匹配
+    # 搜索:姓名、身份证号、电话模糊匹配
     if search:
         query = query.where(
             or_(
@@ -55,6 +66,15 @@ def list_persons(
         query = query.where(Person.risk_level == risk_level)
     if responsible_person:
         query = query.where(Person.responsible_person == responsible_person)
+    if crime_contains:
+        query = query.where(Person.original_crime.contains(crime_contains))
+    # 年龄筛选(基于出生日期计算)
+    if min_age is not None:
+        max_birth = date.today().replace(year=date.today().year - min_age)
+        query = query.where(Person.birth_date != None, Person.birth_date <= max_birth)
+    if max_age is not None:
+        min_birth = date.today().replace(year=date.today().year - max_age - 1) + timedelta(days=1)
+        query = query.where(Person.birth_date != None, Person.birth_date >= min_birth)
 
     # 总数
     count_query = select(func.count()).select_from(query.subquery())
@@ -72,8 +92,16 @@ def list_persons(
     query = query.offset(offset).limit(page_size)
     persons = session.exec(query).all()
 
+    # 身份证号处理（reveal=true 时显示完整）
+    items = []
+    for p in persons:
+        d = p.model_dump()
+        if not reveal:
+            d["id_card"] = desensitize_id_card(d["id_card"])
+        items.append(d)
+
     return PaginatedResponse(
-        items=[p.model_dump() for p in persons],
+        items=items,
         total=total,
         page=page,
         page_size=page_size,
@@ -86,7 +114,7 @@ def stats_summary(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """统计汇总 — 各状态/风险等级人数 + 即将到期人数"""
+    """统计汇总 - 各状态/风险等级人数 + 即将到期人数"""
     base = select(Person).where(Person.is_deleted == False)
     total = session.exec(select(func.count()).select_from(base.subquery())).one()
 
@@ -106,7 +134,7 @@ def stats_summary(
         )
         risk_map[key] = session.exec(q).one()
 
-    # 即将到期：帮教截止日期在未来90天内且状态为"在帮"
+    # 即将到期:帮教截止日期在未来90天内且状态为"在帮"
     today = date.today()
     deadline = today + timedelta(days=90)
     expiring_q = select(func.count()).select_from(
@@ -119,6 +147,32 @@ def stats_summary(
     )
     expiring_soon = session.exec(expiring_q).one()
 
+    # 本月新增
+    month_start = today.replace(day=1)
+    monthly_q = select(func.count()).select_from(
+        base.where(Person.created_at >= datetime(month_start.year, month_start.month, 1)).subquery()
+    )
+    monthly_new = session.exec(monthly_q).one()
+
+    # 本季度新增
+    quarter = (today.month - 1) // 3
+    quarter_start = today.replace(month=quarter * 3 + 1, day=1)
+    quarterly_q = select(func.count()).select_from(
+        base.where(Person.created_at >= datetime(quarter_start.year, quarter_start.month, 1)).subquery()
+    )
+    quarterly_new = session.exec(quarterly_q).one()
+
+    # 责任人分布
+    resp_q = select(
+        Person.responsible_person, func.count().label("cnt")
+    ).where(
+        Person.is_deleted == False, Person.responsible_person != None, Person.responsible_person != ""
+    ).group_by(Person.responsible_person).order_by(func.count().desc())
+    resp_results = session.exec(resp_q).all()
+    responsible_distribution = [
+        ResponsibleDistribution(name=r[0], count=r[1]) for r in resp_results
+    ]
+
     return StatsSummary(
         total=total,
         在帮=status_map["在帮"],
@@ -129,7 +183,118 @@ def stats_summary(
         risk_medium=risk_map["risk_medium"],
         risk_low=risk_map["risk_low"],
         expiring_soon=expiring_soon,
+        monthly_new=monthly_new,
+        quarterly_new=quarterly_new,
+        responsible_distribution=responsible_distribution,
     )
+
+
+@router.get("/reports/quarterly")
+def quarterly_report(
+    year: Optional[int] = None,
+    quarter: Optional[int] = None,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """季度报表"""
+    today = date.today()
+    if year is None:
+        year = today.year
+    if quarter is None:
+        quarter = (today.month - 1) // 3 + 1
+
+    q_start_month = (quarter - 1) * 3 + 1
+    q_start = date(year, q_start_month, 1)
+    if quarter < 4:
+        q_end = date(year, q_start_month + 3, 1) - timedelta(days=1)
+    else:
+        q_end = date(year, 12, 31)
+
+    base = select(Person).where(Person.is_deleted == False)
+
+    # 季度初在册人数(季度前创建且未删除)
+    existing = session.exec(
+        select(func.count()).select_from(
+            base.where(Person.created_at < datetime(q_start.year, q_start.month, 1)).subquery()
+        )
+    ).one()
+
+    # 本季度新增
+    new_count = session.exec(
+        select(func.count()).select_from(
+            base.where(
+                Person.created_at >= datetime(q_start.year, q_start.month, 1),
+                Person.created_at <= datetime(q_end.year, q_end.month, q_end.day, 23, 59, 59),
+            ).subquery()
+        )
+    ).one()
+
+    # 本季度解除
+    # (通过修改记录查询status从在帮变为已解除的)
+
+    # 当前在册
+    current = session.exec(
+        select(func.count()).select_from(base.subquery())
+    ).one()
+
+    # 在帮人数
+    active = session.exec(
+        select(func.count()).select_from(base.where(Person.status == "在帮").subquery())
+    ).one()
+
+    # 走访统计
+    from app.models.visit import Visit
+    visit_base = select(Visit).where(
+        Visit.visit_date >= q_start,
+        Visit.visit_date <= q_end,
+    )
+    total_visits = session.exec(
+        select(func.count()).select_from(visit_base.subquery())
+    ).one()
+
+    visit_by_method = {}
+    for method in ["上门", "电话", "视频"]:
+        cnt = session.exec(
+            select(func.count()).select_from(
+                visit_base.where(Visit.visit_method == method).subquery()
+            )
+        ).one()
+        visit_by_method[method] = cnt
+
+    abnormal_visits = session.exec(
+        select(func.count()).select_from(
+            visit_base.where(Visit.has_abnormal == True).subquery()
+        )
+    ).one()
+
+    # 走访完成率(在帮人员中,本季度有走访记录的比例)
+    visited_persons = session.exec(
+        select(func.count()).select_from(
+            select(Visit.person_id).where(
+                Visit.visit_date >= q_start,
+                Visit.visit_date <= q_end,
+            ).distinct().subquery()
+        )
+    ).one()
+    visit_rate = round(visited_persons / active * 100, 1) if active > 0 else 0
+
+    return {
+        "year": year,
+        "quarter": quarter,
+        "period": f"{q_start.isoformat()} ~ {q_end.isoformat()}",
+        "existing_at_start": existing,
+        "new_this_quarter": new_count,
+        "current_total": current,
+        "active_count": active,
+        "visits": {
+            "total": total_visits,
+            "上门": visit_by_method.get("上门", 0),
+            "电话": visit_by_method.get("电话", 0),
+            "视频": visit_by_method.get("视频", 0),
+            "abnormal": abnormal_visits,
+            "completion_rate": visit_rate,
+        },
+    }
 
 
 @router.get("/export/excel")
@@ -205,7 +370,7 @@ def export_excel(
 
 # ========== Excel 批量导入 ==========
 
-# 字段映射：中文表头 → 字段名
+# 字段映射:中文表头 → 字段名
 IMPORT_FIELD_MAP = {
     "姓名": "name",
     "身份证号": "id_card",
@@ -246,7 +411,7 @@ ID_CARD_CHECK_CHARS = "10X98765432"
 
 
 def _validate_id_card(id_card: str) -> bool:
-    """校验18位身份证号（含校验位）"""
+    """校验18位身份证号(含校验位)"""
     if not id_card or len(id_card) != 18:
         return False
     body = id_card[:17]
@@ -261,7 +426,7 @@ def _infer_from_id_card(id_card: str) -> dict:
     """从身份证号推算性别和出生日期"""
     result = {}
     if id_card and len(id_card) == 18 and id_card[:17].isdigit():
-        # 性别：第17位奇数为男，偶数为女
+        # 性别:第17位奇数为男,偶数为女
         result["gender"] = "男" if int(id_card[16]) % 2 == 1 else "女"
         # 出生日期
         try:
@@ -301,7 +466,7 @@ def download_import_template(
 
     # 字段说明行
     ws.append([
-        "必填", "必填，18位身份证号", "男/女（可从身份证推算）", "YYYY-MM-DD（可从身份证推算）",
+        "必填", "必填,18位身份证号", "男/女(可从身份证推算)", "YYYY-MM-DD(可从身份证推算)",
         "", "", "",
         "", "", "YYYY-MM-DD",
         "YYYY-MM-DD", "YYYY-MM-DD", "",
@@ -374,7 +539,7 @@ def import_excel(
             col_map[col_idx] = IMPORT_FIELD_MAP[str(cell_val).strip()]
 
     if not col_map:
-        raise HTTPException(status_code=400, detail="未找到有效的表头，请使用导入模板")
+        raise HTTPException(status_code=400, detail="未找到有效的表头,请使用导入模板")
 
     # 预查询已存在的身份证号
     existing_id_cards = set()
@@ -383,7 +548,7 @@ def import_excel(
     # 收集需要批量插入的数据
     persons_to_add = []
 
-    for row_idx, row in enumerate(rows[1:], start=2):  # 从第2行开始（第1行是表头）
+    for row_idx, row in enumerate(rows[1:], start=2):  # 从第2行开始(第1行是表头)
         result.total_rows += 1
 
         # 跳过完全空行
@@ -426,7 +591,7 @@ def import_excel(
 
         row_data["id_card"] = id_card
 
-        # 身份证号唯一性检查（内存 + 数据库）
+        # 身份证号唯一性检查(内存 + 数据库)
         if id_card in existing_id_cards:
             result.errors.append(ImportErrorDetail(
                 row=row_idx, field="id_card", message="身份证号在导入文件中重复"
@@ -453,7 +618,7 @@ def import_excel(
                     row_data[date_field] = datetime.strptime(row_data[date_field], "%Y-%m-%d").date()
                 except ValueError:
                     result.errors.append(ImportErrorDetail(
-                        row=row_idx, field=date_field, message=f"日期格式错误，应为 YYYY-MM-DD"
+                        row=row_idx, field=date_field, message=f"日期格式错误,应为 YYYY-MM-DD"
                     ))
                     row_has_error = True
 
@@ -466,7 +631,7 @@ def import_excel(
             if field_name in row_data and row_data[field_name] not in allowed_values:
                 result.errors.append(ImportErrorDetail(
                     row=row_idx, field=field_name,
-                    message=f"值'{row_data[field_name]}'无效，允许的值：{'/'.join(allowed_values)}"
+                    message=f"值'{row_data[field_name]}'无效,允许的值:{'/'.join(allowed_values)}"
                 ))
                 row_has_error = True
 
@@ -474,7 +639,7 @@ def import_excel(
             result.skipped += 1
             continue
 
-        # 从身份证自动推算性别和出生日期（如果未提供）
+        # 从身份证自动推算性别和出生日期(如果未提供)
         inferred = _infer_from_id_card(id_card)
         for k, v in inferred.items():
             if k not in row_data or not row_data[k]:
@@ -516,7 +681,7 @@ def get_edit_logs(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """获取人员修改历史 — 按时间倒序"""
+    """获取人员修改历史 - 按时间倒序"""
     # 确保人员存在
     person = session.get(Person, person_id)
     if not person or person.is_deleted:
@@ -557,6 +722,12 @@ def create_person(
             except ValueError:
                 pass
 
+    # 根据风险等级设置默认走访间隔(仅当用户未显式设置时)
+    risk_interval_map = {"高": 30, "中": 90, "低": 180}
+    if data.visit_interval_days is None or data.visit_interval_days == 90:  # 90是schema默认值
+        risk = person_data.get("risk_level", "低")
+        person_data["visit_interval_days"] = risk_interval_map.get(risk, 90)
+
     person = Person(**person_data)
     session.add(person)
     session.commit()
@@ -571,7 +742,7 @@ def update_person(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """修改人员信息 — 自动留痕"""
+    """修改人员信息 - 自动留痕"""
     person = session.get(Person, person_id)
     if not person or person.is_deleted:
         raise HTTPException(status_code=404, detail="人员不存在")
@@ -609,7 +780,7 @@ def delete_person(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """删除人员（软删除）"""
+    """删除人员(软删除)"""
     person = session.get(Person, person_id)
     if not person or person.is_deleted:
         raise HTTPException(status_code=404, detail="人员不存在")

@@ -4,12 +4,13 @@ from sqlmodel import Session, select
 from app.core.database import get_session
 from app.core.security import (
     verify_password,
+    hash_password,
     create_access_token,
     create_refresh_token,
     decode_token,
 )
 from app.models.user import User
-from app.schemas import LoginRequest, TokenResponse, RefreshRequest, UserResponse
+from app.schemas import LoginRequest, TokenResponse, RefreshRequest, UserResponse, ChangePasswordRequest
 from app.api.deps import get_current_user
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
@@ -36,6 +37,7 @@ def login(req: LoginRequest, session: Session = Depends(get_session)):
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
+        force_change_password=user.force_change_password,
     )
 
 
@@ -63,6 +65,7 @@ def refresh_token(req: RefreshRequest, session: Session = Depends(get_session)):
     return TokenResponse(
         access_token=access_token,
         refresh_token=new_refresh_token,
+        force_change_password=user.force_change_password,
     )
 
 
@@ -70,3 +73,24 @@ def refresh_token(req: RefreshRequest, session: Session = Depends(get_session)):
 def get_me(current_user: User = Depends(get_current_user)):
     """获取当前用户信息"""
     return current_user
+
+
+@router.post("/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    """修改密码"""
+    if not verify_password(req.old_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="原密码错误",
+        )
+
+    current_user.hashed_password = hash_password(req.new_password)
+    current_user.force_change_password = False
+    session.add(current_user)
+    session.commit()
+
+    return {"message": "密码修改成功"}

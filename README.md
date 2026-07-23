@@ -1,212 +1,148 @@
 # 安置帮教智能台账系统
 
-> 面向基层司法所的安置帮教人员信息化管理平台，支持人员台账、走访记录、OCR 识别、数据导出等功能。
+> 面向基层司法所的安置帮教人员信息化管理平台
 
-## ✨ 功能列表
+## 功能一览
 
 | 模块 | 功能 |
 |------|------|
-| **用户管理** | 登录认证、JWT 双 Token、角色权限（所长/司法助理员/社工） |
-| **人员台账** | 人员信息 CRUD、多条件搜索、分页浏览 |
-| **走访记录** | 走访登记、关联人员、时间线查看 |
-| **文件管理** | 文件上传/下载、按人员归档 |
-| **OCR 识别** | 身份证/图片文字识别（RapidOCR） |
-| **数据导出** | Excel 导出（openpyxl） |
-| **操作日志** | 关键操作审计追踪 |
-| **API 文档** | 自动生成 Swagger / ReDoc |
+| 人员台账 | 增删改查、33字段、身份证自动推算性别/生日 |
+| 搜索筛选 | 综合搜索 + 高级筛选（罪名/责任人/年龄范围） |
+| 走访记录 | 走访登记、时间轴展示、异常标记 |
+| 走访频率 | 预设5档（月/季/半年/年）+ 自定义天数 |
+| 提醒系统 | 到期分级提醒（7天/30天/超期）、走访超期、季度归档倒计时 |
+| 仪表盘 | 状态统计、风险分布、本月新增、责任人分布、待办事项 |
+| OCR扫描 | 身份证/姓名/罪名/刑期自动识别，支持PDF多页 |
+| 季度报表 | 在册/新增/走访完成率，一键查看 |
+| Excel导出 | 人员列表导出（支持筛选条件） |
+| 安全 | 身份证脱敏显示、首次强制改密码、JWT认证 |
 
-## 🚀 快速启动（3 步）
+## 快速开始
 
-### 方式一：本地启动
+### Windows
 
-```bash
-# 1. 克隆项目
-git clone <repo-url> && cd judicial-system-project
+1. 确保已安装 [Python 3.10+](https://www.python.org/downloads/)（安装时勾选 "Add Python to PATH"）
+2. 双击 `start.bat`
+3. 浏览器打开 http://localhost:8000
+4. 用 `admin` / `admin123` 登录
+5. **首次登录会强制要求修改密码**
 
-# 2. 一键启动（自动创建虚拟环境、安装依赖、启动服务）
-bash scripts/start.sh
-
-# 3. 浏览器访问
-# 前端页面: http://localhost:8000/frontend/index.html
-# API 文档: http://localhost:8000/docs
-```
-
-### 方式二：Docker 启动
+### Linux / macOS
 
 ```bash
-# 1. 构建并启动
-docker compose up -d
-
-# 2. 查看日志
-docker compose logs -f
-
-# 3. 访问
-# http://localhost:8000/docs
+# 确保已安装 Python 3.10+
+bash start.sh
+# 浏览器打开 http://localhost:8000
 ```
 
-### 方式三：手动启动
+### 手动启动
 
 ```bash
 cd judicial-system/backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
+cp .env.example .env
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-## 📖 API 文档
-
-服务启动后访问：
-
-| 地址 | 说明 |
-|------|------|
-| `http://localhost:8000/docs` | Swagger UI（交互式文档） |
-| `http://localhost:8000/redoc` | ReDoc（阅读式文档） |
-| `http://localhost:8000/openapi.json` | OpenAPI Schema |
-
-## 🔑 默认账号
+## 默认账号
 
 | 用户名 | 密码 | 角色 |
 |--------|------|------|
-| `admin` | `admin123` | 所长 (director) |
+| admin | admin123 | 所长 |
 
-> ⚠️ **首次部署后请立即修改默认密码！**
+> ⚠️ 首次登录请立即修改密码
 
-## 🛠️ 技术栈
+## 使用指南
 
-**后端**
-- Python 3.10+
-- FastAPI — 高性能 Web 框架
-- SQLModel — ORM（基于 SQLAlchemy + Pydantic）
-- SQLite — 轻量级数据库（单文件，无需额外安装）
-- python-jose — JWT 认证
-- bcrypt — 密码哈希
-- RapidOCR — OCR 文字识别
-- openpyxl — Excel 导出
+### 录入人员
 
-**前端**
-- Vue 3（CDN 引入）
-- Element Plus — UI 组件库
-- 单 HTML 文件，零构建
-- 直接用浏览器打开 `judicial-system/frontend/index.html` 即可使用
+1. 点击「+ 新增人员」
+2. 第一步：填写姓名、身份证号（自动推算性别和生日）
+3. 第二步：填写帮教信息（罪名、期限、责任人、风险等级）
+4. 第三步：填写家庭信息（可选）
+5. 点击「确认入库」
 
-## 📁 项目结构
+### OCR扫描入库
 
-```
-judicial-system-project/
-├── README.md                         # 本文件
-├── Dockerfile                        # Docker 镜像定义
-├── docker-compose.yml                # Docker Compose 编排
-├── scripts/
-│   ├── start.sh                      # Linux/Mac 一键启动
-│   ├── start.bat                     # Windows 一键启动
-│   └── judicial-system.service       # systemd 服务文件
-└── judicial-system/
-    ├── backend/
-    │   ├── app/
-    │   │   ├── main.py               # FastAPI 入口
-    │   │   ├── core/
-    │   │   │   ├── config.py         # 配置（pydantic-settings）
-    │   │   │   ├── database.py       # 数据库连接
-    │   │   │   └── security.py       # JWT / 密码工具
-    │   │   ├── api/
-    │   │   │   ├── auth.py           # 认证接口
-    │   │   │   ├── persons.py        # 人员管理
-    │   │   │   ├── visits.py         # 走访记录
-    │   │   │   ├── files.py          # 文件管理
-    │   │   │   ├── ocr.py            # OCR 识别
-    │   │   │   └── deps.py           # 依赖注入
-    │   │   ├── models/               # 数据模型
-    │   │   └── schemas/              # 请求/响应模型
-    │   ├── tests/                    # 测试用例 (38 个)
-    │   ├── uploads/                  # 上传文件存储
-    │   ├── data.db                   # SQLite 数据库
-    │   ├── requirements.txt          # Python 依赖
-    │   ├── .env.example              # 环境变量模板
-    │   └── seed_data.py              # 测试数据生成
-    └── frontend/
-        └── index.html                # 前端单页应用
-```
+1. 点击「📷 OCR扫描」
+2. 拖入扫描件（JPG/PNG/PDF）
+3. 点击「开始识别」
+4. 核对识别结果，修改错误字段
+5. 点击「确认入库」
 
-## 🖥️ 部署方式
+### 录入走访记录
 
-### 本地开发
+1. 在人员台账中点击某人 → 打开详情侧边栏
+2. 切换到「走访记录」Tab
+3. 点击「+ 新增走访」
+4. 填写走访日期、方式、内容
+5. 如有异常，打开「有无异常」开关并填写详情
 
-```bash
-bash scripts/start.sh          # Linux/Mac
-scripts\start.bat               # Windows
-```
+### 设置走访频率
 
-启动后自动进入 `--reload` 模式，修改代码后自动重启。
+1. 打开人员详情侧边栏
+2. 在「帮教信息」区域找到「走访频率」
+3. 点击 ✏️ 按钮
+4. 选择预设方案（月/2月/季/半年/年）或自定义天数
 
-### Linux 服务器（systemd）
+### 查看待办提醒
 
-```bash
-# 1. 复制项目到 /opt
-sudo cp -r judicial-system-project /opt/judicial-system
+打开系统首页（仪表盘），顶部显示：
+- 🔴 7天内到期人数
+- 🟡 30天内到期人数
+- ⚠️ 超期未走访人数
+- 📋 季度归档倒计时
 
-# 2. 创建虚拟环境并安装依赖
-cd /opt/judicial-system/judicial-system/backend
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+点击可跳转到对应列表。
 
-# 3. 复制服务文件
-sudo cp scripts/judicial-system.service /etc/systemd/system/
+### 高级筛选
 
-# 4. 创建 .env 配置
-cp .env.example .env
-# 编辑 .env，修改 SECRET_KEY 等配置
+1. 在人员台账页面点击「高级筛选」
+2. 可按罪名、责任人、年龄范围组合筛选
+3. 点击「筛选」生效，「重置」清空条件
 
-# 5. 设置权限
-sudo useradd -r -s /bin/false www-data 2>/dev/null || true
-sudo chown -R www-data:www-data /opt/judicial-system
+### 导出Excel
 
-# 6. 启动服务
-sudo systemctl daemon-reload
-sudo systemctl enable judicial-system
-sudo systemctl start judicial-system
+1. 在人员台账页面点击「📥 导出」
+2. 如需筛选后导出，先设置筛选条件再点导出
+3. 浏览器自动下载 Excel 文件
 
-# 7. 查看状态
-sudo systemctl status judicial-system
-sudo journalctl -u judicial-system -f
-```
+### 查看身份证号
 
-### Docker 部署
+- 默认脱敏显示：`320102********1234`
+- 点击表头的 👁️ 按钮切换为完整显示
+- 再点 🙈 恢复脱敏
 
-```bash
-# 构建并启动
-docker compose up -d
+## 技术栈
 
-# 查看日志
-docker compose logs -f
+| 层级 | 技术 |
+|------|------|
+| 后端 | Python 3.10+ / FastAPI / SQLModel / SQLite |
+| 前端 | Vue 3 / Element Plus（CDN，单HTML文件） |
+| OCR | RapidOCR（离线识别） |
+| 认证 | JWT（双Token：2小时Access + 7天Refresh） |
 
-# 停止
-docker compose down
+## 数据存储
 
-# 更新（重新构建）
-docker compose up -d --build
-```
+- 数据库文件：`judicial-system/backend/data.db`
+- 上传文件：`judicial-system/backend/uploads/`
+- 备份时复制这两个文件/目录即可
 
-## ⚙️ 环境变量
+## 常见问题
 
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `APP_NAME` | 安置帮教智能台账系统 | 应用名称 |
-| `DEBUG` | `true` | 调试模式 |
-| `SECRET_KEY` | *(需修改)* | JWT 密钥，**生产环境必须修改** |
-| `DATABASE_URL` | `sqlite:///./data.db` | 数据库连接字符串 |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `120` | Access Token 过期时间（分钟） |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh Token 过期时间（天） |
-| `UPLOAD_DIR` | `./uploads` | 文件上传目录 |
-| `MAX_FILE_SIZE_MB` | `20` | 最大上传文件大小（MB） |
+**Q: 启动后浏览器打不开？**
+A: 检查端口 8000 是否被占用，或修改 `.env` 中的端口配置。
 
-## 🧪 运行测试
+**Q: OCR识别不准？**
+A: 确保扫描件清晰、不歪斜。手写内容识别率低，需手动修改。
 
-```bash
-cd judicial-system/backend
-pip install pytest httpx
-pytest -v
-```
+**Q: 忘记密码？**
+A: 删除 `data.db` 文件，重启服务会重建默认账号。
 
-## 📄 许可证
+**Q: 如何备份数据？**
+A: 复制 `data.db` 文件和 `uploads/` 目录到安全位置。
 
-内部项目，仅供司法行政系统使用。
+**Q: 其他电脑能访问吗？**
+A: 可以。启动后用本机IP访问，如 `http://192.168.1.100:8000`，确保防火墙放行 8000 端口。

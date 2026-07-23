@@ -5,7 +5,7 @@ from pathlib import Path
 
 class Settings(BaseSettings):
     APP_NAME: str = "安置帮教智能台账系统"
-    DEBUG: bool = True
+    DEBUG: bool = False
     SECRET_KEY: str = "change-this-to-a-random-string-in-production"
     DATABASE_URL: str = "sqlite:///./data.db"
 
@@ -15,7 +15,12 @@ class Settings(BaseSettings):
 
     # 文件上传
     UPLOAD_DIR: str = "./uploads"
-    MAX_FILE_SIZE_MB: int = 20
+    MAX_FILE_SIZE_MB: int = 10
+
+    # OCR
+    OCR_ENGINE: str = "rapidocr"
+    OCR_MAX_PAGES: int = 10
+    OCR_SCALE: float = 1.5
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

@@ -1,23 +1,20 @@
-from pathlib import Path
-
 """安置帮教智能台账系统 — 主应用"""
-from fastapi import FastAPI
+from pathlib import Path
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from starlette.middleware.sessions import SessionMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from contextlib import asynccontextmanager
 
 from app.core.config import settings
 from app.core.database import create_db_and_tables, get_session
 from app.core.security import hash_password
 from app.models import User, Person, Visit, EditLog, File
-from app.api import auth, persons, visits, files, ocr
-from app.admin import setup_admin
+from app.api import auth, persons, visits, files, ocr, reminders
 from sqlmodel import Session, select
 
 
 def init_default_user():
-    """创建默认管理员账号"""
+    """创建默认管理员账号（首次启动时）"""
     from app.core.database import engine
     with Session(engine) as session:
         admin = session.exec(select(User).where(User.username == "admin")).first()
@@ -27,10 +24,11 @@ def init_default_user():
                 hashed_password=hash_password("admin123"),
                 real_name="系统管理员",
                 role="director",
+                force_change_password=True,  # 首次登录强制改密码
             )
             session.add(admin)
             session.commit()
-            print("✅ 默认管理员已创建: admin / admin123")
+            print("✅ 默认管理员已创建: admin / admin123  （首次登录请修改密码）")
 
 
 @asynccontextmanager
@@ -44,21 +42,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
-# CORS
+# CORS — 本地部署，限制为 localhost
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:3000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Session 中间件（SQLAdmin 需要）
-app.add_middleware(SessionMiddleware, secret_key="admin-session-secret")
 
 # 注册路由
 app.include_router(auth.router)
@@ -66,36 +65,38 @@ app.include_router(persons.router)
 app.include_router(visits.router)
 app.include_router(files.router)
 app.include_router(ocr.router)
-
-# SQLAdmin 管理后台
-admin = setup_admin(app)
+app.include_router(reminders.router)
 
 
 # 前端 HTML 路径
 FRONTEND_DIR = Path(__file__).parent.parent.parent / "frontend"
-SCREENSHOTS_DIR = Path(__file__).parent.parent.parent.parent / "screenshots"
 
 
 @app.get("/")
 def root():
-    """返回前端页面（如果存在），否则返回 API 信息"""
+    """返回前端页面"""
     index_html = FRONTEND_DIR / "index_v2.html"
     if not index_html.exists():
         index_html = FRONTEND_DIR / "index.html"
     if index_html.exists():
         return FileResponse(index_html, media_type="text/html")
-    return {"message": settings.APP_NAME, "version": "0.2.0"}
-
-
-@app.get("/gallery")
-def gallery():
-    """返回测试截图画廊"""
-    gallery_html = SCREENSHOTS_DIR / "gallery.html"
-    if gallery_html.exists():
-        return FileResponse(gallery_html, media_type="text/html")
-    return {"error": "画廊页面不存在"}
+    return {"message": settings.APP_NAME, "version": "0.3.0"}
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """全局异常处理 — 生产环境不暴露堆栈"""
+    if settings.DEBUG:
+        return JSONResponse(
+            status_code=500,
+            content={"detail": str(exc)},
+        )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "服务器内部错误，请稍后重试"},
+    )
