@@ -1,0 +1,26 @@
+[Unit]
+Description=安置帮教智能台账系统 (Judicial System)
+Documentation=https://github.com/your-org/judicial-system
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/judicial-system/backend
+Environment="PATH=/opt/judicial-system/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=-/opt/judicial-system/backend/.env
+ExecStart=/opt/judicial-system/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# 安全加固
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/judicial-system/backend/data.db /opt/judicial-system/backend/uploads
+
+[Install]
+WantedBy=multi-user.target
