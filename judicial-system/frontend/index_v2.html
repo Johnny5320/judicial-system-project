@@ -577,6 +577,20 @@
   </el-dialog>
 </div>
 
+    <!-- 强制改密码弹窗 -->
+    <el-dialog v-model="showChangePwdDialog" title="修改密码" width="420px" :close-on-click-modal="!forceChangePwd" :show-close="!forceChangePwd">
+      <el-alert v-if="forceChangePwd" title="首次登录请修改默认密码" type="warning" show-icon :closable="false" style="margin-bottom:16px"></el-alert>
+      <el-form :model="changePwdForm" label-width="80px">
+        <el-form-item label="原密码"><el-input v-model="changePwdForm.old_password" type="password" show-password></el-input></el-form-item>
+        <el-form-item label="新密码"><el-input v-model="changePwdForm.new_password" type="password" show-password placeholder="至少6位"></el-input></el-form-item>
+        <el-form-item label="确认密码"><el-input v-model="changePwdForm.confirm_password" type="password" show-password @keyup.enter="handleChangePassword"></el-input></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button v-if="!forceChangePwd" @click="showChangePwdDialog=false">取消</el-button>
+        <el-button type="primary" @click="handleChangePassword" :loading="changePwdLoading">确认修改</el-button>
+      </template>
+    </el-dialog>
+
 <script>
 const{createApp,ref,reactive,computed,onMounted}=Vue;
 const{ElMessage,ElMessageBox}=ElementPlus;
@@ -711,10 +725,31 @@ createApp({
     const formRules={name:[{required:true,message:'请输入姓名',trigger:'blur'}],id_card:[{required:true,message:'请输入身份证号',trigger:'blur'}]};
     const fieldLabelMap={name:'姓名',id_card:'身份证号',gender:'性别',phone:'电话',status:'状态',risk_level:'风险等级',current_addr:'现住址',responsible_person:'责任人',notes:'备注',employment:'就业情况',economic_status:'经济状况'};
 
+    // ===== 强制改密码 =====
+    const showChangePwdDialog=ref(false);
+    const changePwdForm=reactive({old_password:'',new_password:'',confirm_password:''});
+    const changePwdLoading=ref(false);
+    async function handleChangePassword(){
+      if(changePwdForm.new_password.length<6){ElMessage.warning('新密码至少6位');return;}
+      if(changePwdForm.new_password!==changePwdForm.confirm_password){ElMessage.warning('两次密码不一致');return;}
+      changePwdLoading.value=true;
+      try{
+        await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({old_password:changePwdForm.old_password,new_password:changePwdForm.new_password})});
+        ElMessage.success('密码修改成功');showChangePwdDialog.value=false;
+        forceChangePwd.value=false;
+      }catch(e){ElMessage.error(e.message||'修改失败');}finally{changePwdLoading.value=false;}
+    }
+    const forceChangePwd=ref(false);
+
     // ===== API =====
     async function api(path,options={}){
       const resp=await fetch(API+path,{...options,headers:{'Content-Type':'application/json','Authorization':`Bearer ${token.value}`,...options.headers}});
-      if(resp.status===401){handleLogout();throw new Error('未登录');}
+      if(resp.status===401){handleLogout();throw new Error('登录已过期，请重新登录');}
+      if(resp.status===403){throw new Error('权限不足');}
+      if(resp.status===404){throw new Error('资源不存在');}
+      if(resp.status===400){const d=await resp.json();throw new Error(d.detail||'请求参数错误');}
+      if(resp.status===500){throw new Error('服务器内部错误，请稍后重试');}
+      if(!resp.ok){throw new Error(`请求失败 (${resp.status})`);}
       return resp.json();
     }
 
@@ -809,7 +844,9 @@ createApp({
         const data=await resp.json();
         token.value=data.access_token;refreshToken.value=data.refresh_token;
         localStorage.setItem('token',data.access_token);localStorage.setItem('refresh_token',data.refresh_token);
-        await fetchUser();await fetchPersons();await fetchStats();await fetchVisitStats();ElMessage.success('登录成功');
+        await fetchUser();await fetchPersons();await fetchStats();await fetchVisitStats();
+        if(data.force_change_password){forceChangePwd.value=true;showChangePwdDialog.value=true;ElMessage.warning('首次登录请修改默认密码');}
+        else{ElMessage.success('登录成功');}
       }finally{loginLoading.value=false;}
     }
     function handleLogout(){token.value='';refreshToken.value='';localStorage.removeItem('token');localStorage.removeItem('refresh_token');currentUser.value={};}
@@ -897,6 +934,7 @@ createApp({
       showAddDialog,editId,formStep,submitLoading,formRef,personForm,formRules,fieldLabelMap,
       parseIdCard,editPerson,submitPerson,deletePerson,handleExportExcel,
       handleLogin,handleLogout,fetchPersons,calcAge,deadlineStyle,deleteFile,
+      showChangePwdDialog,forceChangePwd,changePwdForm,changePwdLoading,handleChangePassword,
     };
   }
 }).use(ElementPlus,{locale:ElementPlusLocaleZhCn}).mount('#app');
