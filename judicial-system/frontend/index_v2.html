@@ -159,7 +159,23 @@
             <el-button type="primary" size="small" @click="showAddDialog=true;resetForm()">+ 新增人员</el-button>
             <el-button type="warning" size="small" @click="showOcrDialog=true;ocrResult=null;ocrFile=null">📷 OCR扫描</el-button>
             <el-button type="success" size="small" @click="handleExportExcel" :loading="exportLoading">📥 导出</el-button>
+            <el-button text size="small" @click="showAdvancedFilter=!showAdvancedFilter">{{ showAdvancedFilter?'收起':'高级筛选' }} ▾</el-button>
           </template>
+        </div>
+        <!-- 高级筛选面板 -->
+        <div v-if="showAdvancedFilter && currentView==='ledger'" style="background:#fff;padding:12px 20px;border-bottom:1px solid #e8e8e8;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+          <span style="font-size:12px;color:#999">罪名：</span>
+          <el-input v-model="filterCrime" placeholder="如：盗窃" clearable size="small" style="width:120px" @keyup.enter="fetchPersons"></el-input>
+          <span style="font-size:12px;color:#999">责任人：</span>
+          <el-select v-model="filterResponsible" placeholder="全部" clearable size="small" style="width:120px" @change="fetchPersons">
+            <el-option v-for="r in statsData.responsible_distribution" :key="r.name" :label="r.name" :value="r.name"></el-option>
+          </el-select>
+          <span style="font-size:12px;color:#999">年龄：</span>
+          <el-input-number v-model="filterMinAge" :min="0" :max="100" size="small" style="width:100px" placeholder="最小"></el-input-number>
+          <span style="font-size:12px;color:#999">~</span>
+          <el-input-number v-model="filterMaxAge" :min="0" :max="100" size="small" style="width:100px" placeholder="最大"></el-input-number>
+          <el-button size="small" type="primary" @click="fetchPersons">筛选</el-button>
+          <el-button size="small" @click="clearAdvancedFilter">重置</el-button>
         </div>
 
         <!-- 内容区 -->
@@ -404,22 +420,28 @@
 
           <!-- ===== 视图: 统计报表 ===== -->
           <template v-if="currentView === 'stats'">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+              <h3>📊 {{ quarterlyReport.year }}年 第{{ quarterlyReport.quarter }}季度 报表</h3>
+              <span style="color:#999;font-size:13px">{{ quarterlyReport.period }}</span>
+            </div>
             <div class="stats-bar">
-              <div class="stat-card">
-                <div class="num" style="color:#409eff">{{ statsData.total }}</div>
-                <div class="label">总人数</div>
+              <div class="stat-card"><div class="num" style="color:#409eff">{{ quarterlyReport.existing_at_start }}</div><div class="label">季度初在册</div></div>
+              <div class="stat-card"><div class="num" style="color:#52c41a">{{ quarterlyReport.new_this_quarter }}</div><div class="label">本季度新增</div></div>
+              <div class="stat-card"><div class="num" style="color:#1890ff">{{ quarterlyReport.active_count }}</div><div class="label">当前在帮</div></div>
+              <div class="stat-card"><div class="num" style="color:#333">{{ quarterlyReport.current_total }}</div><div class="label">总在册</div></div>
+            </div>
+            <div style="background:#fff;border-radius:8px;padding:20px;margin-bottom:16px">
+              <h4 style="margin-bottom:16px">走访情况</h4>
+              <div class="stats-bar">
+                <div class="stat-card"><div class="num" style="color:#409eff">{{ quarterlyReport.visits.total }}</div><div class="label">总走访</div></div>
+                <div class="stat-card"><div class="num" style="color:#52c41a">{{ quarterlyReport.visits['上门']||0 }}</div><div class="label">上门</div></div>
+                <div class="stat-card"><div class="num" style="color:#1890ff">{{ quarterlyReport.visits['电话']||0 }}</div><div class="label">电话</div></div>
+                <div class="stat-card"><div class="num" style="color:#faad14">{{ quarterlyReport.visits['视频']||0 }}</div><div class="label">视频</div></div>
+                <div class="stat-card"><div class="num" style="color:#ff4d4f">{{ quarterlyReport.visits.abnormal||0 }}</div><div class="label">异常</div></div>
               </div>
-              <div class="stat-card">
-                <div class="num" style="color:#52c41a">{{ statsData['在管'] }}</div>
-                <div class="label">在管</div>
-              </div>
-              <div class="stat-card">
-                <div class="num" style="color:#1890ff">{{ statsData['已解管'] }}</div>
-                <div class="label">已解管</div>
-              </div>
-              <div class="stat-card">
-                <div class="num" style="color:#faad14">{{ statsData['脱管'] }}</div>
-                <div class="label">脱管</div>
+              <div style="margin-top:12px;font-size:14px;color:#666">
+                走访完成率：<span style="font-size:20px;font-weight:bold;color:#52c41a">{{ quarterlyReport.visits.completion_rate||0 }}%</span>
+                <span style="color:#999;margin-left:8px">（在帮人员中本季度有走访记录的比例）</span>
               </div>
             </div>
             <div style="background:#fff;border-radius:8px;padding:20px">
@@ -710,6 +732,12 @@ createApp({
     const searchText=ref('');
     const filterStatus=ref('');
     const filterRisk=ref('');
+    const filterCrime=ref('');
+    const filterResponsible=ref('');
+    const filterMinAge=ref(null);
+    const filterMaxAge=ref(null);
+    const showAdvancedFilter=ref(false);
+    function clearAdvancedFilter(){filterCrime.value='';filterResponsible.value='';filterMinAge.value=null;filterMaxAge.value=null;fetchPersons();}
     const currentPage=ref(1);
     const tableLoading=ref(false);
     const exportLoading=ref(false);
@@ -793,6 +821,16 @@ createApp({
       ElMessage.info(`找到 ${filtered.length} 条即将到期记录`);
     }
     const visitStats=reactive({total:0,'上门':0,'电话':0,'视频':0,'有异常':0});
+    const quarterlyReport=reactive({year:0,quarter:0,period:'',existing_at_start:0,new_this_quarter:0,current_total:0,active_count:0,visits:{total:0,上门:0,电话:0,视频:0,abnormal:0,completion_rate:0}});
+    const reportLoading=ref(false);
+    async function fetchQuarterlyReport(){
+      reportLoading.value=true;
+      try{
+        const data=await api('/api/persons/reports/quarterly');
+        Object.assign(quarterlyReport,data);
+      }catch(e){console.warn('报表加载失败:',e.message);}
+      reportLoading.value=false;
+    }
     const historyLoading=ref(false);
     const filesLoading=ref(false);
 
@@ -864,6 +902,10 @@ createApp({
       if(searchText.value)params.set('search',searchText.value);
       if(filterStatus.value)params.set('status',filterStatus.value);
       if(filterRisk.value)params.set('risk_level',filterRisk.value);
+      if(filterCrime.value)params.set('crime_contains',filterCrime.value);
+      if(filterResponsible.value)params.set('responsible_person',filterResponsible.value);
+      if(filterMinAge.value)params.set('min_age',filterMinAge.value);
+      if(filterMaxAge.value)params.set('max_age',filterMaxAge.value);
       persons.value=await api(`/api/persons?${params}`);
       tableLoading.value=false;
       if(searchText.value||filterStatus.value||filterRisk.value){
@@ -928,7 +970,7 @@ createApp({
       if(key==='visits'){fetchAllVisits();fetchVisitStats();}
       if(key==='history'){fetchAllEditLogs();}
       if(key==='files'){fetchAllFiles();}
-      if(key==='stats'){fetchStats();}
+      if(key==='stats'){fetchStats();fetchQuarterlyReport();}
     }
 
     // ===== 登录 =====
@@ -1022,12 +1064,12 @@ createApp({
       token,currentUser,loginLoading,loginForm,loginRules,roleMap,rememberMe,
       menuItems,currentView,currentMenuLabel,onMenuChange,
       statsData,riskBarWidth,riskPct,reminders,fetchReminders,fetchExpiringList,
-      persons,searchText,filterStatus,filterRisk,currentPage,tableLoading,
+      persons,searchText,filterStatus,filterRisk,filterCrime,filterResponsible,filterMinAge,filterMaxAge,showAdvancedFilter,clearAdvancedFilter,currentPage,tableLoading,
       drawerVisible,drawerPerson,drawerTab,visitList,editLogs,onDrawerTabChange,openDrawer,
       showVisitDialog,editVisitId,visitLoading,visitForm,resetVisitForm,editVisit,submitVisit,deleteVisit,
       showOcrDialog,ocrFile,ocrLoading,ocrResult,ocrFields,handleOcrFile,doOcrScan,ocrConfirmInsert,
       allVisits,allEditLogs,allFiles,visitStats,historyLoading,filesLoading,getPersonName,
-      historySearch,filteredHistory,historyGroups,filterHistory,formatFileSize,fetchPersonsByExpiring,exportLoading,
+      historySearch,filteredHistory,historyGroups,filterHistory,formatFileSize,fetchPersonsByExpiring,exportLoading,quarterlyReport,reportLoading,fetchQuarterlyReport,
       showAddDialog,editId,formStep,submitLoading,formRef,personForm,formRules,fieldLabelMap,
       parseIdCard,editPerson,submitPerson,deletePerson,handleExportExcel,
       handleLogin,handleLogout,fetchPersons,calcAge,deadlineStyle,deleteFile,

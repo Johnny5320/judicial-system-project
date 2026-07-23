@@ -37,6 +37,9 @@ def list_persons(
     status: Optional[str] = None,
     risk_level: Optional[str] = None,
     responsible_person: Optional[str] = None,
+    crime_contains: Optional[str] = None,
+    min_age: Optional[int] = None,
+    max_age: Optional[int] = None,
     sort_by: str = Query("updated_at", pattern="^(name|id_card|status|risk_level|edu_end_date|created_at|updated_at)$"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     session: Session = Depends(get_session),
@@ -62,6 +65,15 @@ def list_persons(
         query = query.where(Person.risk_level == risk_level)
     if responsible_person:
         query = query.where(Person.responsible_person == responsible_person)
+    if crime_contains:
+        query = query.where(Person.original_crime.contains(crime_contains))
+    # 年龄筛选（基于出生日期计算）
+    if min_age is not None:
+        max_birth = date.today().replace(year=date.today().year - min_age)
+        query = query.where(Person.birth_date != None, Person.birth_date <= max_birth)
+    if max_age is not None:
+        min_birth = date.today().replace(year=date.today().year - max_age - 1) + timedelta(days=1)
+        query = query.where(Person.birth_date != None, Person.birth_date >= min_birth)
 
     # 总数
     count_query = select(func.count()).select_from(query.subquery())
@@ -173,6 +185,114 @@ def stats_summary(
         quarterly_new=quarterly_new,
         responsible_distribution=responsible_distribution,
     )
+
+
+@router.get("/reports/quarterly")
+def quarterly_report(
+    year: Optional[int] = None,
+    quarter: Optional[int] = None,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """季度报表"""
+    today = date.today()
+    if year is None:
+        year = today.year
+    if quarter is None:
+        quarter = (today.month - 1) // 3 + 1
+
+    q_start_month = (quarter - 1) * 3 + 1
+    q_start = date(year, q_start_month, 1)
+    if quarter < 4:
+        q_end = date(year, q_start_month + 3, 1) - timedelta(days=1)
+    else:
+        q_end = date(year, 12, 31)
+
+    base = select(Person).where(Person.is_deleted == False)
+
+    # 季度初在册人数（季度前创建且未删除）
+    existing = session.exec(
+        select(func.count()).select_from(
+            base.where(Person.created_at < datetime(q_start.year, q_start.month, 1)).subquery()
+        )
+    ).one()
+
+    # 本季度新增
+    new_count = session.exec(
+        select(func.count()).select_from(
+            base.where(
+                Person.created_at >= datetime(q_start.year, q_start.month, 1),
+                Person.created_at <= datetime(q_end.year, q_end.month, q_end.day, 23, 59, 59),
+            ).subquery()
+        )
+    ).one()
+
+    # 本季度解除
+    # (通过修改记录查询status从在帮变为已解除的)
+
+    # 当前在册
+    current = session.exec(
+        select(func.count()).select_from(base.subquery())
+    ).one()
+
+    # 在帮人数
+    active = session.exec(
+        select(func.count()).select_from(base.where(Person.status == "在帮").subquery())
+    ).one()
+
+    # 走访统计
+    from app.models.visit import Visit
+    visit_base = select(Visit).where(
+        Visit.visit_date >= q_start,
+        Visit.visit_date <= q_end,
+    )
+    total_visits = session.exec(
+        select(func.count()).select_from(visit_base.subquery())
+    ).one()
+
+    visit_by_method = {}
+    for method in ["上门", "电话", "视频"]:
+        cnt = session.exec(
+            select(func.count()).select_from(
+                visit_base.where(Visit.visit_method == method).subquery()
+            )
+        ).one()
+        visit_by_method[method] = cnt
+
+    abnormal_visits = session.exec(
+        select(func.count()).select_from(
+            visit_base.where(Visit.has_abnormal == True).subquery()
+        )
+    ).one()
+
+    # 走访完成率（在帮人员中，本季度有走访记录的比例）
+    visited_persons = session.exec(
+        select(func.count()).select_from(
+            select(Visit.person_id).where(
+                Visit.visit_date >= q_start,
+                Visit.visit_date <= q_end,
+            ).distinct().subquery()
+        )
+    ).one()
+    visit_rate = round(visited_persons / active * 100, 1) if active > 0 else 0
+
+    return {
+        "year": year,
+        "quarter": quarter,
+        "period": f"{q_start.isoformat()} ~ {q_end.isoformat()}",
+        "existing_at_start": existing,
+        "new_this_quarter": new_count,
+        "current_total": current,
+        "active_count": active,
+        "visits": {
+            "total": total_visits,
+            "上门": visit_by_method.get("上门", 0),
+            "电话": visit_by_method.get("电话", 0),
+            "视频": visit_by_method.get("视频", 0),
+            "abnormal": abnormal_visits,
+            "completion_rate": visit_rate,
+        },
+    }
 
 
 @router.get("/export/excel")
