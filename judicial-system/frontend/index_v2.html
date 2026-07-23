@@ -195,6 +195,28 @@
             <div style="background:#fff;border-radius:8px;padding:16px;margin-bottom:20px">
             <!-- 待办事项 -->
             <div style="background:#fff;border-radius:8px;padding:16px;margin-bottom:20px">
+            <!-- 本月/本季度新增 -->
+            <div style="display:flex;gap:16px;margin-bottom:20px">
+              <div style="flex:1;background:#fff;border-radius:8px;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.06)">
+                <div style="font-size:13px;color:#999">本月新增</div>
+                <div style="font-size:28px;font-weight:bold;color:#409eff;margin-top:4px">{{ statsData.monthly_new }}</div>
+              </div>
+              <div style="flex:1;background:#fff;border-radius:8px;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.06)">
+                <div style="font-size:13px;color:#999">本季度新增</div>
+                <div style="font-size:28px;font-weight:bold;color:#52c41a;margin-top:4px">{{ statsData.quarterly_new }}</div>
+              </div>
+              <div style="flex:2;background:#fff;border-radius:8px;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.06)">
+                <div style="font-size:13px;color:#999;margin-bottom:8px">责任人分布</div>
+                <div v-if="statsData.responsible_distribution.length" style="display:flex;gap:12px;flex-wrap:wrap">
+                  <div v-for="r in statsData.responsible_distribution" :key="r.name" style="display:flex;align-items:center;gap:4px">
+                    <span style="font-size:14px;font-weight:bold;color:#333">{{ r.name }}</span>
+                    <span style="font-size:12px;color:#999">{{ r.count }}人</span>
+                  </div>
+                </div>
+                <div v-else style="font-size:12px;color:#ccc">暂无数据</div>
+              </div>
+            </div>
+
               <div style="font-size:14px;color:#333;margin-bottom:12px;font-weight:bold">📋 待办事项</div>
               <div style="display:flex;gap:16px;flex-wrap:wrap">
                 <div v-if="reminders.expiring_7d>0" style="padding:10px 16px;background:#fff1f0;border-radius:6px;cursor:pointer;min-width:160px" @click="currentView='ledger';fetchExpiringList('7d')">
@@ -452,6 +474,24 @@
             <div class="info-row"><span class="info-label">状　　态</span><span class="info-value"><span :class="'status-tag status-'+drawerPerson.status">{{ drawerPerson.status }}</span></span></div>
             <div class="info-row"><span class="info-label">风险等级</span><span class="info-value"><span :class="'risk-'+drawerPerson.risk_level">{{ drawerPerson.risk_level }}</span></span></div>
             <div class="info-row"><span class="info-label">责 任 人</span><span class="info-value">{{ drawerPerson.responsible_person || '-' }}</span></div>
+            <div class="info-row">
+              <span class="info-label">走访频率</span>
+              <span class="info-value">
+                {{ drawerPerson.visit_interval_days || 90 }}天/次
+                <el-popover trigger="click" width="280">
+                  <template #reference><el-button text type="primary" size="small">✏️</el-button></template>
+                  <div style="font-size:13px;margin-bottom:8px">预设方案：</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+                    <el-button v-for="p in visitPresets" :key="p.days" size="small" :type="drawerPerson.visit_interval_days===p.days?'primary':''" @click="updateVisitInterval(p.days)">{{ p.label }}</el-button>
+                  </div>
+                  <div style="font-size:13px;margin-bottom:4px">自定义：</div>
+                  <div style="display:flex;gap:8px">
+                    <el-input-number v-model="customInterval" :min="1" :max="365" size="small" style="width:120px"></el-input-number>
+                    <el-button size="small" type="primary" @click="updateVisitInterval(customInterval)">确定</el-button>
+                  </div>
+                </el-popover>
+              </span>
+            </div>
           </div>
           <div class="info-group"><h4>🏠 家庭信息</h4>
             <div class="info-row"><span class="info-label">婚姻状况</span><span class="info-value">{{ drawerPerson.marital_status || '-' }}</span></div>
@@ -649,7 +689,7 @@ createApp({
     const currentMenuLabel=computed(()=>menuItems.find(m=>m.key===currentView.value)?.label||'');
 
     // ===== 统计 =====
-    const statsData=reactive({total:0,'在管':0,'已解管':0,'脱管':0,risk_high:0,risk_mid:0,risk_low:0,expiring_soon:0});
+    const statsData=reactive({total:0,'在管':0,'已解管':0,'脱管':0,risk_high:0,risk_mid:0,risk_low:0,expiring_soon:0,monthly_new:0,quarterly_new:0,responsible_distribution:[]});
 
     // ===== 提醒 =====
     const reminders=reactive({expiring_30d:0,expiring_7d:0,overdue_expired:0,visit_overdue:0,quarter_deadline_days:0,quarter_deadline_date:'',expiring_list:[],visit_overdue_list:[]});
@@ -757,6 +797,21 @@ createApp({
     const filesLoading=ref(false);
 
     // ===== 表单 =====
+    // 走访频率预设
+    const visitPresets=[
+      {label:'每月1次',days:30},{label:'每2月1次',days:60},{label:'每季度1次',days:90},
+      {label:'每半年1次',days:180},{label:'每年1次',days:365},
+    ];
+    const customInterval=ref(90);
+    async function updateVisitInterval(days){
+      if(!drawerPerson.value)return;
+      try{
+        await api(`/api/persons/${drawerPerson.value.id}`,{method:'PUT',body:JSON.stringify({visit_interval_days:days})});
+        drawerPerson.value.visit_interval_days=days;
+        ElMessage.success(`走访频率已改为每${days}天1次`);
+      }catch{ElMessage.error('修改失败');}
+    }
+
     const showAddDialog=ref(false);
     const editId=ref(null);
     const formStep=ref(0);
@@ -799,7 +854,7 @@ createApp({
     async function fetchStats(){
       try{
         const data=await api('/api/persons/stats/summary');
-        Object.assign(statsData,{total:data.total||0,'在管':data['在管']||0,'已解管':data['已解管']||0,'脱管':data['脱管']||0,risk_high:data.risk_high||0,risk_mid:data.risk_medium||0,risk_low:data.risk_low||0,expiring_soon:data.expiring_soon||0});
+        Object.assign(statsData,{total:data.total||0,'在管':data['在管']||0,'已解管':data['已解管']||0,'脱管':data['脱管']||0,risk_high:data.risk_high||0,risk_mid:data.risk_medium||0,risk_low:data.risk_low||0,expiring_soon:data.expiring_soon||0,monthly_new:data.monthly_new||0,quarterly_new:data.quarterly_new||0,responsible_distribution:data.responsible_distribution||[]});
       }catch(e){console.warn('统计失败:',e.message);}
     }
 

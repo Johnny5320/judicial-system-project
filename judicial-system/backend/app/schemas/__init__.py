@@ -201,6 +201,12 @@ class EditLogResponse(BaseModel):
     edited_at: datetime
 
 
+class ResponsibleDistribution(BaseModel):
+    """责任人分布"""
+    name: str
+    count: int
+
+
 class StatsSummary(BaseModel):
     """统计汇总"""
     total: int
@@ -212,6 +218,9 @@ class StatsSummary(BaseModel):
     risk_medium: int
     risk_low: int
     expiring_soon: int
+    monthly_new: int = 0  # 本月新增
+    quarterly_new: int = 0  # 本季度新增
+    responsible_distribution: List[ResponsibleDistribution] = []
 
 
 # ========== Excel 导入 ==========
